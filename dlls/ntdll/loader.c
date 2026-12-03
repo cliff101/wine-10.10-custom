@@ -3829,7 +3829,8 @@ void* WINAPI LdrResolveDelayLoadedAPI( void* base, const IMAGE_DELAYLOAD_DESCRIP
             nts = STATUS_NO_MEMORY;
             goto fail;
         }
-        nts = LdrLoadDll(NULL, 0, &mod, phmod);
+        /* default search passed as flags, as LdrLoadDll hooks expect from Windows */
+        nts = LdrLoadDll((void *)1, NULL, &mod, phmod);
         RtlFreeUnicodeString(&mod);
         if (nts) goto fail;
     }
