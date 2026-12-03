@@ -473,6 +473,9 @@ static int convert_control_headers(struct msghdr *hdr, WSABUF *control)
                         struct in6_pktinfo *data_unix = (struct in6_pktinfo *)CMSG_DATA(cmsg_unix);
                         struct WS_in6_pktinfo data_win;
 
+                        /* Windows reports IPv4 packets on dual-stack sockets only with IP_PKTINFO */
+                        if (IN6_IS_ADDR_V4MAPPED( &data_unix->ipi6_addr )) break;
+
                         memcpy(&data_win.ipi6_addr, &data_unix->ipi6_addr.s6_addr, 16);
                         data_win.ipi6_ifindex = data_unix->ipi6_ifindex;
                         ptr = fill_control_message( WS_IPPROTO_IPV6, WS_IPV6_PKTINFO, ptr, &ctlsize,
