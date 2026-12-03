@@ -1871,11 +1871,95 @@ static void *build_wow64_parameters( const RTL_USER_PROCESS_PARAMETERS *params )
 }
 
 
+static const IMAGE_RESOURCE_DIRECTORY *get_resource_dir( const char *base, DWORD size, DWORD offset )
+{
+    const IMAGE_RESOURCE_DIRECTORY *dir;
+
+    if (offset >= size || size - offset < sizeof(*dir)) return NULL;
+    dir = (const IMAGE_RESOURCE_DIRECTORY *)(base + offset);
+    if ((dir->NumberOfNamedEntries + dir->NumberOfIdEntries) * sizeof(IMAGE_RESOURCE_DIRECTORY_ENTRY) >
+        size - offset - sizeof(*dir)) return NULL;
+    return dir;
+}
+
+/* the language of all the resources of the image that have one, 0 if they have several */
+static LANGID get_image_language( const char *module )
+{
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)module;
+    const IMAGE_NT_HEADERS32 *nt;
+    const IMAGE_DATA_DIRECTORY *data;
+    const IMAGE_RESOURCE_DIRECTORY *types, *names, *langs;
+    const char *base;
+    const IMAGE_RESOURCE_DIRECTORY_ENTRY *type, *name, *lang;
+    LANGID found = 0;
+    UINT i, j, k;
+
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+    nt = (const IMAGE_NT_HEADERS32 *)(module + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+    if (nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+    {
+        const IMAGE_NT_HEADERS64 *nt64 = (const IMAGE_NT_HEADERS64 *)nt;
+        if (nt64->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_RESOURCE) return 0;
+        data = &nt64->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
+    }
+    else
+    {
+        if (nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_RESOURCE) return 0;
+        data = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
+    }
+    if (!data->VirtualAddress) return 0;
+    base = module + data->VirtualAddress;
+    if (!(types = get_resource_dir( base, data->Size, 0 ))) return 0;
+
+    type = (const IMAGE_RESOURCE_DIRECTORY_ENTRY *)(types + 1);
+    for (i = 0; i < types->NumberOfNamedEntries + types->NumberOfIdEntries; i++)
+    {
+        if (!type[i].DataIsDirectory ||
+            !(names = get_resource_dir( base, data->Size, type[i].OffsetToDirectory )))
+            continue;
+        name = (const IMAGE_RESOURCE_DIRECTORY_ENTRY *)(names + 1);
+        for (j = 0; j < names->NumberOfNamedEntries + names->NumberOfIdEntries; j++)
+        {
+            if (!name[j].DataIsDirectory ||
+                !(langs = get_resource_dir( base, data->Size, name[j].OffsetToDirectory )))
+                continue;
+            lang = (const IMAGE_RESOURCE_DIRECTORY_ENTRY *)(langs + 1);
+            for (k = 0; k < langs->NumberOfNamedEntries + langs->NumberOfIdEntries; k++)
+            {
+                if (lang[k].NameIsString || PRIMARYLANGID( lang[k].Id ) == LANG_NEUTRAL) continue;
+                if (found && found != lang[k].Id) return 0;
+                found = lang[k].Id;
+            }
+        }
+    }
+    return found;
+}
+
+/* like the language for non-Unicode programs on Windows, CJK programs get the code page they were made for */
+static void init_image_locale( const char *module )
+{
+    LANGID lang = get_image_language( module );
+
+    switch (PRIMARYLANGID( lang ))
+    {
+    case LANG_CHINESE:
+    case LANG_JAPANESE:
+    case LANG_KOREAN:
+        if (lang == LANGIDFROMLCID( system_lcid )) break;
+        TRACE( "using the system locale %04x of the image\n", lang );
+        system_lcid = MAKELCID( lang, SORT_DEFAULT );
+        break;
+    }
+}
+
+
 /*************************************************************************
  *		init_peb
  */
 static void init_peb( RTL_USER_PROCESS_PARAMETERS *params, void *module )
 {
+    if (module) init_image_locale( module );
     peb->ImageBaseAddress           = module;
     peb->ProcessParameters          = params;
     peb->OSMajorVersion             = 10;
