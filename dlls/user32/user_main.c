@@ -134,7 +134,8 @@ static NTSTATUS WINAPI User32LoadDriver( void *args, ULONG size )
     HMODULE module;
 
     RtlInitUnicodeString( &str, path );
-    return LdrLoadDll( L"c:\\windows\\system32", 0, &str, &module );
+    /* search flags rather than a path, as LdrLoadDll hooks expect from Windows */
+    return LdrLoadDll( (void *)(LOAD_LIBRARY_SEARCH_SYSTEM32 | 1), NULL, &str, &module );
 }
 
 static NTSTATUS WINAPI User32UnpackDDEMessage( void *args, ULONG size )
