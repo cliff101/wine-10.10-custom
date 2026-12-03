@@ -515,6 +515,50 @@ BOOL WINAPI WTSQuerySessionInformationA(HANDLE server, DWORD session_id, WTS_INF
         return TRUE;
     }
 
+    if (class == WTSSessionInfoEx)
+    {
+        DWORD size;
+        WTSINFOEXA *info;
+        WTSINFOEXW *infoW;
+        WTSINFOEX_LEVEL1_A *level1;
+        const WTSINFOEX_LEVEL1_W *level1W;
+
+        if (!WTSQuerySessionInformationW(server, session_id, class, (WCHAR **)&infoW, &size))
+            return FALSE;
+
+        if (!(info = calloc(1, sizeof(*info))))
+        {
+            WTSFreeMemory(infoW);
+            return FALSE;
+        }
+        level1 = &info->Data.WTSInfoExLevel1;
+        level1W = &infoW->Data.WTSInfoExLevel1;
+        info->Level = infoW->Level;
+        level1->SessionId = level1W->SessionId;
+        level1->SessionState = level1W->SessionState;
+        level1->SessionFlags = level1W->SessionFlags;
+        WideCharToMultiByte(CP_ACP, 0, level1W->WinStationName, -1, level1->WinStationName,
+                            sizeof(level1->WinStationName), NULL, NULL);
+        WideCharToMultiByte(CP_ACP, 0, level1W->UserName, -1, level1->UserName, sizeof(level1->UserName), NULL, NULL);
+        WideCharToMultiByte(CP_ACP, 0, level1W->DomainName, -1, level1->DomainName, sizeof(level1->DomainName),
+                            NULL, NULL);
+        level1->LogonTime = level1W->LogonTime;
+        level1->ConnectTime = level1W->ConnectTime;
+        level1->DisconnectTime = level1W->DisconnectTime;
+        level1->LastInputTime = level1W->LastInputTime;
+        level1->CurrentTime = level1W->CurrentTime;
+        level1->IncomingBytes = level1W->IncomingBytes;
+        level1->OutgoingBytes = level1W->OutgoingBytes;
+        level1->IncomingFrames = level1W->IncomingFrames;
+        level1->OutgoingFrames = level1W->OutgoingFrames;
+        level1->IncomingCompressedBytes = level1W->IncomingCompressedBytes;
+        level1->OutgoingCompressedBytes = level1W->OutgoingCompressedBytes;
+        WTSFreeMemory(infoW);
+        *buffer = (char *)info;
+        *count = sizeof(*info);
+        return TRUE;
+    }
+
     if (!WTSQuerySessionInformationW(server, session_id, class, &bufferW, count))
         return FALSE;
 
@@ -628,6 +672,36 @@ BOOL WINAPI WTSQuerySessionInformationW(HANDLE server, DWORD session_id, WTS_INF
         info->CurrentTime.LowPart = ft.dwLowDateTime;
         info->CurrentTime.HighPart = ft.dwHighDateTime;
         /* TODO: fill remaining timestamps with real data */
+        *buffer = (WCHAR *)info;
+        *count = sizeof(*info);
+        return TRUE;
+    }
+
+    if (class == WTSSessionInfoEx)
+    {
+        WTSINFOEXW *info;
+        WTSINFOEX_LEVEL1_W *level1;
+        FILETIME ft;
+        DWORD size;
+
+        if (!(info = calloc(1, sizeof(*info)))) return FALSE;
+        level1 = &info->Data.WTSInfoExLevel1;
+        if (!ProcessIdToSessionId(GetCurrentProcessId(), &level1->SessionId))
+        {
+            free(info);
+            return FALSE;
+        }
+        info->Level = 1;
+        level1->SessionState = WTSActive;
+        level1->SessionFlags = WTS_SESSIONSTATE_UNLOCK;
+        wcscpy(level1->WinStationName, L"Console");
+        size = ARRAY_SIZE(level1->UserName);
+        GetUserNameW(level1->UserName, &size);
+        size = ARRAY_SIZE(level1->DomainName);
+        GetComputerNameW(level1->DomainName, &size);
+        GetSystemTimeAsFileTime(&ft);
+        level1->CurrentTime.LowPart = ft.dwLowDateTime;
+        level1->CurrentTime.HighPart = ft.dwHighDateTime;
         *buffer = (WCHAR *)info;
         *count = sizeof(*info);
         return TRUE;
