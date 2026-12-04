@@ -514,6 +514,27 @@ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_
     }
 }
 
+static void set_input_length(struct video_encoder *encoder, IMFSample *sample)
+{
+    DWORD total_length, buffer_count, max_length;
+    IMFMediaBuffer *buffer;
+    UINT64 frame_size;
+    UINT32 size;
+    GUID subtype;
+
+    if (FAILED(IMFSample_GetTotalLength(sample, &total_length)) || total_length
+            || FAILED(IMFSample_GetBufferCount(sample, &buffer_count)) || buffer_count != 1
+            || FAILED(IMFMediaType_GetGUID(encoder->input_type, &MF_MT_SUBTYPE, &subtype))
+            || FAILED(IMFMediaType_GetUINT64(encoder->input_type, &MF_MT_FRAME_SIZE, &frame_size))
+            || FAILED(MFCalculateImageSize(&subtype, frame_size >> 32, (UINT32)frame_size, &size))
+            || FAILED(IMFSample_GetBufferByIndex(sample, 0, &buffer)))
+        return;
+
+    if (SUCCEEDED(IMFMediaBuffer_GetMaxLength(buffer, &max_length)) && max_length >= size)
+        IMFMediaBuffer_SetCurrentLength(buffer, size);
+    IMFMediaBuffer_Release(buffer);
+}
+
 static HRESULT WINAPI transform_ProcessInput(IMFTransform *iface, DWORD id, IMFSample *sample, DWORD flags)
 {
     struct video_encoder *encoder = impl_from_IMFTransform(iface);
@@ -523,6 +544,8 @@ static HRESULT WINAPI transform_ProcessInput(IMFTransform *iface, DWORD id, IMFS
     if (!encoder->wg_transform)
         return MF_E_TRANSFORM_TYPE_NOT_SET;
 
+    /* some applications fill the input frame without setting the buffer length */
+    set_input_length(encoder, sample);
     return wg_transform_push_mf(encoder->wg_transform, sample, encoder->wg_sample_queue);
 }
 
