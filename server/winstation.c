@@ -494,6 +494,19 @@ void set_process_default_desktop( struct process *process, struct desktop *deskt
         set_thread_default_desktop( thread, desktop, handle );
 }
 
+/* on the visible window station the "Default" desktop is the one shown to the user, i.e. the virtual desktop */
+static struct desktop *get_shown_default_desktop( struct winstation *winstation, const struct unicode_str *name )
+{
+    static const WCHAR defaultW[] = {'D','e','f','a','u','l','t'};
+    struct desktop *desktop;
+
+    if (!(winstation->flags & WSF_VISIBLE)) return NULL;
+    if (name->len != sizeof(defaultW) || memicmp_strW( name->str, defaultW, sizeof(defaultW) )) return NULL;
+    LIST_FOR_EACH_ENTRY( desktop, &winstation->desktops, struct desktop, entry )
+        if (desktop->shared->flags & DF_WINE_VIRTUAL_DESKTOP) return (struct desktop *)grab_object( desktop );
+    return NULL;
+}
+
 /* connect a process to its window station */
 void connect_process_winstation( struct process *process, struct unicode_str *desktop_path,
                                  struct thread *parent_thread, struct process *parent_process )
@@ -540,7 +553,8 @@ void connect_process_winstation( struct process *process, struct unicode_str *de
         desktop = get_desktop_obj( process, handle, 0 );
         if (!desktop || desktop->winstation != winstation) goto done;
     }
-    else if (desktop_name.len && (desktop = open_named_object( &winstation->obj, &desktop_ops, &desktop_name, attributes )))
+    else if (desktop_name.len && ((desktop = get_shown_default_desktop( winstation, &desktop_name )) ||
+             (desktop = open_named_object( &winstation->obj, &desktop_ops, &desktop_name, attributes ))))
     {
         handle = alloc_handle( process, desktop, STANDARD_RIGHTS_REQUIRED | DESKTOP_ALL_ACCESS, 0 );
     }
@@ -715,9 +729,11 @@ DECL_HANDLER(create_desktop)
     }
     if ((winstation = get_process_winstation( current->process, WINSTA_CREATEDESKTOP )))
     {
-        if ((desktop = create_desktop( &name, req->attributes, req->flags, winstation )))
+        if ((desktop = get_shown_default_desktop( winstation, &name )) ||
+            (desktop = create_desktop( &name, req->attributes, req->flags, winstation )))
         {
-            if (!winstation->input_desktop) set_input_desktop( winstation, desktop );
+            if (!winstation->input_desktop || (req->flags & DF_WINE_VIRTUAL_DESKTOP))
+                set_input_desktop( winstation, desktop );
             reply->handle = alloc_handle( current->process, desktop, req->access, req->attributes );
             release_object( desktop );
         }
@@ -740,7 +756,8 @@ DECL_HANDLER(open_desktop)
 
     if (!winstation) return;
 
-    if ((obj = open_named_object( &winstation->obj, &desktop_ops, &name, req->attributes )))
+    if ((obj = (struct object *)get_shown_default_desktop( winstation, &name )) ||
+        (obj = open_named_object( &winstation->obj, &desktop_ops, &name, req->attributes )))
     {
         reply->handle = alloc_handle( current->process, obj, req->access, req->attributes );
         release_object( obj );
