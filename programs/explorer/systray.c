@@ -800,6 +800,15 @@ static void cleanup_systray_window( HWND hwnd )
     NtUserMessageCall( hwnd, WINE_SYSTRAY_CLEANUP_ICONS, 0, 0, NULL, NtUserSystemTrayCall, FALSE );
 }
 
+static BOOL is_taskbar_window( HWND hwnd )
+{
+    DWORD ex_style = GetWindowLongW( hwnd, GWL_EXSTYLE );
+
+    if (!IsWindowVisible( hwnd )) return FALSE;
+    if (ex_style & WS_EX_APPWINDOW) return TRUE;
+    return !GetWindow( hwnd, GW_OWNER ) && !(ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE));
+}
+
 /* update the taskbar buttons when something changed */
 static void sync_taskbar_buttons(void)
 {
@@ -822,7 +831,7 @@ static void sync_taskbar_buttons(void)
             continue;
         }
         win->active = (win->hwnd == foreground);
-        win->visible = IsWindowVisible( win->hwnd ) && !GetWindow( win->hwnd, GW_OWNER );
+        win->visible = is_taskbar_window( win->hwnd );
         if (win->visible) count++;
     }
 
